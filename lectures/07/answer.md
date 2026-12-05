@@ -73,20 +73,50 @@
 
 <!-- 基礎・実装・発展1・発展2のどれか1つに取り組めば完了です。 -->
 
-- 取り組んだレベル：基礎 / 実装 / 発展1 / 発展2
+- 取り組んだレベル：基礎
 - やったこと：
 - 基礎の記録（動作・公開範囲・構成・月額試算。実装・発展1・発展2 は下の欄に書きます）：
-- AI ツールを使った箇所と、自分で確かめた範囲：
+
+- 動作：2026年12月4日 15:47ごろ（JST）チャットで質問を送り、`us.amazon.nova-lite-v1:0` から応答が返ることを確認した。入力は7トークン、出力は369トークンだった。Lambdaの実行時間は4,407.11 ms、最大メモリ使用量は90MB。
+- 公開範囲：CloudFrontの画面はURLを知っていれば開けるが、チャットの利用には Cognitoでのログインが必要である。認証トークンなしでAPIに投げても `HTTP/2 401`となった。セルフサインアップは無効で、allowed_emailsに指定され、Cognitoに登録された利用者のみがログインできる。
+- 構成：CloudFrontがS3に保存された画面ファイルを配信する。Cognitoが利用者を認証し、API Gatewayがトークンを検証しLambdaにリクエストを渡す。LambdaがBedrockを呼び出し、実行ログは CloudWatch Logsに記録される。
+- 月額試算：100人が1日10回、月20日使うと仮定し、月の使用回数を20,000回とする。演習の実測値を当てはめると、月の入力は140,000トークン、出力は7,380,000トークンになる。AmazonNovaLiteの単価を100万トークンあたり入力0.06USD、出力0.24USDと仮定すると、月額の推論料金は `0.14×0.06+7.38 ×0.24=1.78USD`となる。
+
+- AIツールを使った箇所と、自分で確かめた範囲：
+提出用のLambdaログの抜き出し方、ログのトークン数を月額試算に使う方法を聞いた。ログの内容の詳細については自分で確かめた。
 - 気づき・疑問：
 
 ### 実装 の記録
-
 <!-- 実装に取り組んだ場合だけ書きます。 -->
-
 - 変更したところと理由：
+  - simplechat/lambda/index.pyのinferenceConfig.maxTokensを512→64に変更（ほかの設定は不変）
+  - 理由：出力の上限を小さくすると、同じ質問で回答・トークン数・応答時間がどう変わるかを確かめる。変更前の回答は93トークンだったので64にすれば途中で切れる可能性
+
 - plan の差分（最後の行と、変わるリソース）：
+  - 最後の行：`Plan: 0 to add, 1 to change, 0 to destroy.`
+  - 変わるリソース：`aws_lambda_function.chat`（update in-place）。`source_code_hash` が `"ViUG…" -> "5vQa…"` に変わり、`last_modified` が更新される。モデル ID・権限・API Gateway・画面は変わらない
+  - 削除・置き換えがないことを確かめてから apply した：`Apply complete! Resources: 0 added, 1 changed, 0 destroyed.`
+
 - 変更の前後の結果（同じ質問での違い）：
-- 戻し方（実際に戻した場合はその結果）：
+  - 質問：「Terraform の state とは何か、3文で説明して」（新しい会話の1問目として送信）
+
+    | 項目 | 変更前（21:00） | 変更後（21:17） |
+    |---|---|---|
+    | モデル | nova-lite | nova-lite |
+    | inputTokens | 14 | 14 |
+    | outputTokens | 93 | 64 |
+    | stopReason | end_turn | max_tokens |
+    | 回答 | 3文で完結 | 2文目の途中（「〜計画および適用」）で切れた |
+    | Duration | 2,991.96 ms（Init 404 ms） | 2,803.99 ms（Init 354 ms） |
+
+  - 公開版への反映は、公開 URL からの呼び出しで `stopReason: max_tokens`・`outputTokens: 64` になったことで確認した
+  - 応答時間の差は約 190 ms と小さく、どちらもコールドスタートを含む1回だけなので、maxTokens の効果とは断定しない
+
+- 戻し方（実際に戻した場合はその結果）：`git restore simplechat/lambda/index.py` → `git diff` で差分なしを確認 → terraform plan（source_code_hashが "5vQa…" -> "ViUG…"に戻った　1 to change）→ apply
+  - 結果（21:30）：サインアウトして履歴を消し、同じ質問を送った。inputTokens 14、outputTokens 88、stopReason: end_turn で、回答は3文で完結し、元の動作に戻った
+  - outputTokensが93と88で違うのは、temperature=0.7による生成の揺らぎのため
+  と思われる（コードは変わらず）
+  - 補足：21:24 にも送ったが、画面の履歴が残っていて inputTokens 263（会話の続き）だったため、サインアウトしてやり直した
 
 ### 発展1 の記録
 
